@@ -22,6 +22,28 @@
 using namespace jfc;
 using namespace jfc_storage_test;
 
+TEST_CASE("a file's parts are read from the one file, though it is replaced while they are read",
+    "[jfc::storage::filesystem_store]") {
+    const scratch_directory root("parts_replaced");
+
+    auto store = storage::make_filesystem_store(root.path());
+
+    store->save_file("pack", bytes("old header:old body"));
+
+    std::vector<std::string> read;
+
+    REQUIRE(store->read_parts("pack", [&](const storage::part_reader &aReader) {
+        read.push_back(text(aReader.read(0, 10)));
+
+        store->save_file("pack", bytes("a new and longer file"));
+
+        read.push_back(text(aReader.read(11, 8)));
+    }));
+
+    REQUIRE(read == std::vector<std::string>{"old header", "old body"});
+    REQUIRE(text(*store->load_file("pack")) == "a new and longer file");
+}
+
 TEST_CASE("a filesystem store's files are files under its root", "[jfc::storage::filesystem_store]") {
     const scratch_directory root("on_disk");
 

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <random>
 #include <string>
@@ -180,6 +181,57 @@ namespace {
                 throw _failed("load", aPath, "cannot read it");
 
             return contents;
+        }
+
+        bool _read_parts(const std::string &aPath,
+            const std::function<void(const storage::part_reader &)> &aRead) const override {
+            class opened final : public storage::part_reader {
+            public:
+                opened(const _filesystem_store &aStore, const std::string &aPath, const std::filesystem::path &aWhere)
+                : mStore(aStore)
+                , mPath(aPath)
+                , mFile(aWhere, std::ios::binary | std::ios::ate) {
+                    if (!mFile) throw mStore._failed("read parts of", mPath, "cannot open it");
+
+                    const auto size = mFile.tellg();
+
+                    if (size < 0) throw mStore._failed("read parts of", mPath, "cannot tell its size");
+
+                    mSize = static_cast<std::uint64_t>(size);
+                }
+
+                [[nodiscard]] storage::file_data_type read(const std::uint64_t aOffset,
+                    const std::size_t aSize) const override {
+                    if (aOffset >= mSize) return {};
+
+                    storage::file_data_type out(static_cast<std::size_t>(
+                        std::min<std::uint64_t>(aSize, mSize - aOffset)));
+
+                    mFile.clear();
+                    mFile.seekg(static_cast<std::streamoff>(aOffset), std::ios::beg);
+
+                    if (!mFile.read(reinterpret_cast<char *>(out.data()), static_cast<std::streamsize>(out.size())))
+                        throw mStore._failed("read parts of", mPath, "cannot read it");
+
+                    return out;
+                }
+
+                [[nodiscard]] std::uint64_t size() const override { return mSize; }
+
+            private:
+                const _filesystem_store &mStore;
+                const std::string &mPath;
+                mutable std::ifstream mFile;
+                std::uint64_t mSize = 0;
+            };
+
+            if (!std::filesystem::is_regular_file(_status("read parts of", aPath))) return false;
+
+            const opened reader(*this, aPath, _where(aPath));
+
+            aRead(reader);
+
+            return true;
         }
 
         void _save_file(const std::string &aPath, const storage::file_view_type aData) override {
